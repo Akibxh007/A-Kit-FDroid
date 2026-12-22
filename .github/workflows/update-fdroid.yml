@@ -1,0 +1,97 @@
+name: Update F-Droid Repo
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 */6 * * *'
+
+permissions:
+  contents: write
+
+jobs:
+  build-repo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout A-Kit-FDroid
+        uses: actions/checkout@v4
+
+      - name: Install fdroidserver & tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fdroidserver default-jdk curl jq
+
+      - name: Decode Repo Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.FDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > akit-fdroid-repo.keystore
+
+      - name: Prepare F-Droid Repo Directory & Config
+        env:
+          KEYSTORE_PASS: ${{ secrets.FDROID_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.FDROID_KEY_ALIAS }}
+        run: |
+          mkdir -p repo metadata public
+          cat <<EOF > config.yml
+          repo_url: "https://akibxh007.github.io/A-Kit-FDroid/repo"
+          repo_name: "A-Kit Official F-Droid Repo"
+          repo_description: "Official F-Droid repository for A-Kit - Offline battery telemetry, AOD, P2P Share & SnapClean."
+          repo_icon: "icon.png"
+          archive_older: 3
+          keystore: "akit-fdroid-repo.keystore"
+          repo_keyalias: "${KEY_ALIAS}"
+          keystorepass: "${KEYSTORE_PASS}"
+          keypass: "${KEYSTORE_PASS}"
+          EOF
+          chmod 600 config.yml
+
+      - name: Download Latest Release APK from A-Kit
+        run: |
+          API_URL="https://api.github.com/repos/Akibxh007/A-Kit/releases/latest"
+          APK_URL=$(curl -sL "$API_URL" | jq -r '.assets[] | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+          if [ -z "$APK_URL" ] || [ "$APK_URL" = "null" ]; then
+            echo "No APK found in latest release!"
+            exit 1
+          fi
+          curl -L "$APK_URL" -o "repo/a-kit-latest.apk"
+          ls -lh repo/
+
+      - name: Update & Sign F-Droid Index
+        run: |
+          fdroid update --create-metadata --use-date-from-apk
+
+      - name: Prepare GitHub Pages Output
+        run: |
+          cp -r repo public/
+          cat <<EOF > public/index.html
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>A-Kit F-Droid Repo</title>
+            <style>
+              body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; padding: 20px; }
+              .card { background: #1e293b; padding: 32px; border-radius: 20px; max-width: 480px; text-align: center; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.5); }
+              h1 { margin-top: 0; color: #38bdf8; }
+              code { background: #0f172a; padding: 10px 14px; border-radius: 10px; display: block; word-break: break-all; margin: 16px 0; color: #4ade80; font-size: 13px; }
+              a.btn { display: inline-block; background: #38bdf8; color: #0f172a; font-weight: bold; text-decoration: none; padding: 12px 24px; border-radius: 12px; margin-top: 10px; }
+            </style>
+          </head>
+          <body>
+            <div class="card">
+              <h1>A-Kit F-Droid Repo</h1>
+              <p>Add this repository URL in F-Droid, Droid-ify, or Neo Store to get automatic updates for A-Kit:</p>
+              <code>https://akibxh007.github.io/A-Kit-FDroid/repo</code>
+              <a class="btn" href="fdroidrepos://akibxh007.github.io/A-Kit-FDroid/repo">Add to F-Droid</a>
+            </div>
+          </body>
+          </html>
+          EOF
+
+      - name: Deploy to GitHub Pages (gh-pages branch)
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./public
+          publish_branch: gh-pages
