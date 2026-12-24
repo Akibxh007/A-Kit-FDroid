@@ -2,6 +2,8 @@ name: Update F-Droid Repo
 
 on:
   workflow_dispatch:
+  repository_dispatch:
+    types: [a-kit-release]
   schedule:
     - cron: '0 */6 * * *'
 
@@ -26,7 +28,6 @@ jobs:
         run: |
           printf '%s' "$KEYSTORE_BASE64" | tr -d ' \n\r\t' | base64 --decode > akit-fdroid-repo.keystore
 
-
       - name: Prepare F-Droid Repo Directory & Config
         env:
           KEYSTORE_PASS: ${{ secrets.FDROID_KEYSTORE_PASS }}
@@ -47,14 +48,28 @@ jobs:
           chmod 600 config.yml
 
       - name: Download Latest Release APK from A-Kit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           API_URL="https://api.github.com/repos/Akibxh007/A-Kit/releases/latest"
-          APK_URL=$(curl -sL "$API_URL" | jq -r '.assets[] | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+          RELEASE_JSON=$(curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "$API_URL")
+
+          TAG_NAME=$(echo "$RELEASE_JSON" | jq -r '.tag_name')
+          APK_URL=$(echo "$RELEASE_JSON" | jq -r '.assets[] | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+          APK_NAME=$(echo "$RELEASE_JSON" | jq -r '.assets[] | select(.name | endswith(".apk")) | .name' | head -n 1)
+
           if [ -z "$APK_URL" ] || [ "$APK_URL" = "null" ]; then
-            echo "No APK found in latest release!"
+            echo "No APK found in latest release ($TAG_NAME)!"
             exit 1
           fi
-          curl -L "$APK_URL" -o "repo/a-kit-latest.apk"
+
+          SAFE_APK_NAME=$(echo "$APK_NAME" | tr ' ' '_')
+          echo "Downloading release $TAG_NAME -> $SAFE_APK_NAME"
+
+          curl -fsSL "$APK_URL" -o "repo/$SAFE_APK_NAME"
           ls -lh repo/
 
       - name: Update & Sign F-Droid Index
